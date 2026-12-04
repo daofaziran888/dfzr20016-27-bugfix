@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 
-from app.seed import SEED_ROWS
+from app.seed import INTERNAL_MODULES, SEED_ROWS
 
 
 class Store:
@@ -53,7 +53,7 @@ class Store:
         return json.loads(row[0]) if row else []
 
     def module_names(self):
-        return sorted(SEED_ROWS)
+        return sorted(name for name in SEED_ROWS if name not in INTERNAL_MODULES)
 
     def rows(self, module):
         active = self.active.get()
@@ -72,6 +72,9 @@ class Store:
             for key, encoded in db.execute(
                 "SELECT name, records FROM modules ORDER BY name"
             ):
+                if key in INTERNAL_MODULES:
+                    # 内部对账模块不进业务看板，只通过专门接口回查。
+                    continue
                 rows = json.loads(encoded)
                 modules.append(
                     dict(

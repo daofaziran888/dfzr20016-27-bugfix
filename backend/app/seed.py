@@ -3,7 +3,14 @@ from __future__ import annotations
 
 from typing import Any
 
+# 只追加的内部对账模块：不参与业务模块清单/看板，也没有通用增删动作。
+INTERNAL_MODULES = frozenset({"review_attribution", "quality_invitation"})
+
 SEED_ROWS: dict[str, list[dict[str, Any]]] = {
+    # 内部对账模块：复核对账台账，只追加不覆盖（不进 18 个业务模块清单）。
+    "review_attribution": [],
+    # 内部对账模块：质检抽检邀请（候选清单快照与接收凭据），只追加。
+    "quality_invitation": [],
     "inquiry": [{'id': 1,
   'status': '草稿',
   'pending': True,

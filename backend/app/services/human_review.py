@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app.services.base import BaseModuleService
+from app.services.review_attribution import ReviewAttributionService
 from app.store import store
 
 
@@ -13,18 +14,30 @@ class HumanReviewService(BaseModuleService):
     ENTITY = "复核记录"
     OPERATION_TERM = "提交复核"
     ACTION_HOLD = None
-    LIST_FIELDS = ["原预测分类", "人工判定", "修正原因", "复核人", "登记编号", "负责人", "生效版本", "备注说明"]
+    # 关联预测ID 是与同一笔预测的可查关联；不强制必填，缺失时按备注/咨询号解析，仍查不到则不假定匹配。
+    LIST_FIELDS = ["原预测分类", "人工判定", "修正原因", "复核人", "关联预测ID", "登记编号", "负责人", "生效版本", "备注说明"]
     REQUIRED_FIELDS = ["原预测分类", "人工判定", "修正原因"]
     STATUS_ORDER = ["草稿", "待确认", "已确认", "已撤回"]
     ACTION_RULES = {"提交复核": "已确认", "提交确认": "待确认", "撤回记录": "已撤回"}
     NEGATIVE_ACTIONS = ["撤回记录"]
 
     def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        """重写 run_action，将本模块修改与跨模块反馈分开。"""
+        """重写 run_action，将本模块修改与跨模块反馈/对账台账分开。"""
         with store.edit(self.MODULE):
             entry, msg = self._run_action_core(entry_id, action)
-        if entry and action == "提交复核" and entry.get("人工判定") != entry.get("原预测分类"):
-            self._feedback_to_label_training(entry)
+        if entry is None:
+            return entry, msg
+        if action == "提交复核":
+            # 复核归属在提交时落定，台账只追加；重复提交同一结论由台账幂等去重。
+            ledger_entry = ReviewAttributionService().record_confirmation(entry)
+            if entry.get("人工判定") != entry.get("原预测分类"):
+                self._feedback_to_label_training(entry)
+            if ledger_entry.get("事件类型") == "确认" and ledger_entry.get("关联预测ID") is None:
+                msg = f"{msg}（未找到可查关联预测，该复核不计入复核统计）"
+            return entry, msg
+        if action == "撤回记录":
+            # 撤回只追加凭据，历史确认条目保留，主管重算时仍能回查原处置。
+            ReviewAttributionService().record_withdrawal(entry)
         return entry, msg
 
     def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
@@ -39,6 +52,11 @@ class HumanReviewService(BaseModuleService):
             return None, f"动作「{action}」不在可执行范围内"
 
         if action == "提交复核":
+            # 延迟导入避免模块加载期的循环依赖。
+            from app.services.review_attribution import resolve_prediction_id
+            linked = resolve_prediction_id(entry)
+            if linked is not None:
+                entry["关联预测ID"] = str(linked)
             if entry.get("人工判定") != entry.get("原预测分类"):
                 entry["abnormal"] = True
             else:

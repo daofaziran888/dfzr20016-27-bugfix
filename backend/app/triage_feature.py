@@ -270,3 +270,79 @@ def agent_workload():
     from app.services.agent import AgentService
     svc = AgentService()
     return svc.get_agent_workload()
+
+
+# ---- 复核对账、周报证据与质检邀请溯源 ----
+
+class IssueInvitation(BaseModel):
+    report_id: int
+    inspector: str = ""
+    note: str = ""
+
+
+class InvitationRef(BaseModel):
+    invitation_id: int
+
+
+class ReviewRef(BaseModel):
+    review_id: int
+
+
+@router_feature.get("/review-reconciliation")
+def review_reconciliation():
+    """复核对账：分子与实际已确认明细一一对应，含待核对与无关联清单。"""
+    from app.services.review_attribution import ReviewAttributionService
+    return ReviewAttributionService().build_reconciliation()
+
+
+@router_feature.get("/model-stats/reports/{report_id}/evidence")
+def model_report_evidence(report_id: int):
+    """回查某份统计报表发布时冻结的复核证据；旧报表缺明细时明示不可复算。"""
+    from app.services.model_stats import ModelStatsService
+    return ModelStatsService().get_report_evidence(report_id)
+
+
+@router_feature.get("/model-stats/reviews/{review_id}/round")
+def review_round(review_id: int):
+    """定位一笔（晚到）复核更正计入了哪一轮报表，未命中则属于下一轮。"""
+    from app.services.model_stats import ModelStatsService
+    return ModelStatsService().locate_review_round(review_id)
+
+
+@router_feature.post("/quality-invitations")
+def issue_quality_invitation(item: IssueInvitation):
+    """基于某轮已发布报表的候选清单发出抽检邀请，范围在发出时冻结。"""
+    from app.services.quality_invitation import QualityInvitationService
+    entry, message = QualityInvitationService().issue_invitation(
+        item.report_id, inspector=item.inspector, note=item.note
+    )
+    if entry is None:
+        raise HTTPException(422, message)
+    return {"ok": True, "message": message, "entry": entry}
+
+
+@router_feature.post("/quality-invitations/accept")
+def accept_quality_invitation(item: InvitationRef):
+    """抽检员接受邀请：返回是跟原报表继续还是需重新确认抽查范围。"""
+    from app.services.quality_invitation import QualityInvitationService
+    entry, message = QualityInvitationService().accept_invitation(item.invitation_id)
+    if entry is None:
+        raise HTTPException(404, message)
+    return {"ok": True, "message": message, "entry": entry}
+
+
+@router_feature.get("/quality-invitations/{invitation_id}")
+def quality_invitation_detail(invitation_id: int):
+    """回查邀请来源报表、冻结范围与晚到更正各属哪一轮。"""
+    from app.services.quality_invitation import QualityInvitationService
+    result = QualityInvitationService().get_invitation_trace(invitation_id)
+    if not result.get("found"):
+        raise HTTPException(404, result.get("message", "邀请不存在"))
+    return result
+
+
+@router_feature.get("/reviews/{review_id}/inputs")
+def review_inputs(review_id: int):
+    """一笔真实复核与报表轮次、抽检邀请的关联凭据；无关联时说明属于下一轮。"""
+    from app.services.quality_invitation import QualityInvitationService
+    return QualityInvitationService().trace_review_inputs(review_id)

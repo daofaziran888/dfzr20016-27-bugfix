@@ -161,31 +161,15 @@ class IntentPredictService(BaseModuleService):
         }
 
     def compute_model_stats(self) -> dict[str, Any]:
-        """基于已确认的预测结果和人工复核计算模型统计数据。"""
-        predictions = [
-            row for row in store.rows("intent_predict")
-            if row.get("status") == "已确认"
-        ]
-        reviews = [
-            row for row in store.rows("human_review")
-            if row.get("status") == "已确认"
-        ]
-
-        total = len(predictions)
-        reviewed = len(reviews)
-        correct = sum(
-            1 for pred in predictions
-            if any(
-                rev.get("登记编号") == pred.get("登记编号") and
-                rev.get("原预测分类") == rev.get("人工判定")
-                for rev in reviews
-            )
-        )
-
+        """基于复核对账台账计算模型统计，与模型统计模块共用同一归属口径。"""
+        from app.services.review_attribution import ReviewAttributionService
+        reconciliation = ReviewAttributionService().build_reconciliation()
         return {
-            "total_predictions": total,
-            "reviewed_count": reviewed,
-            "correct_count": correct,
-            "accuracy": round(correct / total, 4) if total else 0.0,
-            "review_ratio": round(reviewed / total, 4) if total else 0.0,
+            "total_predictions": reconciliation["total_predictions"],
+            "reviewed_count": reconciliation["reviewed_count"],
+            "correct_count": reconciliation["correct_count"],
+            "pending_count": reconciliation["pending_count"],
+            "unattributed_count": reconciliation["unattributed_count"],
+            "accuracy": round(reconciliation["accuracy"], 4),
+            "review_ratio": round(reconciliation["review_ratio"], 4),
         }
